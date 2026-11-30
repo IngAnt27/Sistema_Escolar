@@ -15,6 +15,7 @@ import {
   BookOpen,
   Menu,
   X,
+
 } from 'lucide-react'
 import { LogoutButton } from '@/components/LogoutButton'
 
@@ -39,6 +40,7 @@ const MENU_ITEMS: {
   { href: '/dashboard/tareas', label: 'Tareas', icon: BookOpenCheck, roles: ['director', 'docente'] },
   { href: '/dashboard/informes', label: 'Informes', icon: BarChart3, roles: ['director', 'docente'] },
   { href: '/dashboard/notas', label: 'Notas', icon: BookOpen, roles: ['director', 'docente'] },
+  { href: '/dashboard/bitacora', label: 'Bitácora', icon: BookOpen, roles: ['director'] },
 ]
 
 export function SidebarNav({ nombreUsuario, rol }: SidebarNavProps) {

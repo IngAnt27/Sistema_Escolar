@@ -14,11 +14,42 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  Layers,
+  Plus,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { crearUsuario } from '@/app/actions/usuarios'
 
-export function NuevoUsuarioModal() {
+interface NuevoUsuarioModalProps {
+  gradosDisponibles?: string[]
+}
+
+function claveGrado(grado: string): string {
+  return grado
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+function deduplicarGrados(grados: string[]): string[] {
+  const vistos = new Set<string>()
+  const resultado: string[] = []
+  for (const raw of grados) {
+    const limpio = raw.trim()
+    if (!limpio) continue
+    const clave = claveGrado(limpio)
+    if (!vistos.has(clave)) {
+      vistos.add(clave)
+      resultado.push(limpio)
+    }
+  }
+  return resultado
+}
+
+export function NuevoUsuarioModal({
+  gradosDisponibles = [],
+}: NuevoUsuarioModalProps) {
   const router = useRouter()
   const inputFotoRef = useRef<HTMLInputElement>(null)
 
@@ -34,18 +65,53 @@ export function NuevoUsuarioModal() {
   const [password, setPassword] = useState('')
   const [curso, setCurso] = useState('')
   const [rol, setRol] = useState<'docente' | 'director'>('docente')
+  const [gradosSeleccionados, setGradosSeleccionados] = useState<string[]>([])
+  const [nuevoGrado, setNuevoGrado] = useState('')
   const [archivoFoto, setArchivoFoto] = useState<File | null>(null)
   const [previewFoto, setPreviewFoto] = useState<string | null>(null)
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') setAbierto(false)
+      if (e.key === 'Escape' && !cargando) {
+        setAbierto(false)
+        setMensaje(null)
+      }
     }
     if (abierto) {
       window.addEventListener('keydown', onKeyDown)
       return () => window.removeEventListener('keydown', onKeyDown)
     }
-  }, [abierto])
+  }, [abierto, cargando])
+
+  useEffect(() => {
+    return () => {
+      if (previewFoto && previewFoto.startsWith('blob:')) {
+        URL.revokeObjectURL(previewFoto)
+      }
+    }
+  }, [previewFoto])
+
+  function alternarGrado(grado: string) {
+    const objetivo = claveGrado(grado)
+    setGradosSeleccionados((prev) => {
+      const existe = prev.some((g) => claveGrado(g) === objetivo)
+      return existe
+        ? prev.filter((g) => claveGrado(g) !== objetivo)
+        : deduplicarGrados([...prev, grado])
+    })
+  }
+
+  function agregarGradoPersonalizado() {
+    const limpio = nuevoGrado.trim()
+    if (!limpio) return
+    const objetivo = claveGrado(limpio)
+    setGradosSeleccionados((prev) =>
+      prev.some((g) => claveGrado(g) === objetivo)
+        ? prev
+        : deduplicarGrados([...prev, limpio])
+    )
+    setNuevoGrado('')
+  }
 
   function manejarCambioFoto(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -60,6 +126,10 @@ export function NuevoUsuarioModal() {
       return
     }
 
+    if (previewFoto && previewFoto.startsWith('blob:')) {
+      URL.revokeObjectURL(previewFoto)
+    }
+
     setMensaje(null)
     setArchivoFoto(file)
     setPreviewFoto(URL.createObjectURL(file))
@@ -67,6 +137,7 @@ export function NuevoUsuarioModal() {
 
   async function manejarEnvio(e: React.FormEvent) {
     e.preventDefault()
+    if (cargando) return
     setCargando(true)
     setMensaje(null)
 
@@ -103,6 +174,8 @@ export function NuevoUsuarioModal() {
       password,
       rol,
       curso: curso.trim() || null,
+      grados_asignados:
+        rol === 'docente' ? deduplicarGrados(gradosSeleccionados) : [],
       foto_url: fotoUrl,
     })
 
@@ -113,17 +186,28 @@ export function NuevoUsuarioModal() {
       return
     }
 
+    if (previewFoto && previewFoto.startsWith('blob:')) {
+      URL.revokeObjectURL(previewFoto)
+    }
+
     setMensaje({ tipo: 'ok', texto: 'Usuario creado correctamente.' })
     setNombreCompleto('')
     setEmail('')
     setPassword('')
     setCurso('')
     setRol('docente')
+    setGradosSeleccionados([])
+    setNuevoGrado('')
     setArchivoFoto(null)
     setPreviewFoto(null)
     if (inputFotoRef.current) inputFotoRef.current.value = ''
     router.refresh()
   }
+
+  const opcionesGrados = deduplicarGrados([
+    ...gradosDisponibles,
+    ...gradosSeleccionados,
+  ])
 
   return (
     <>
@@ -142,7 +226,7 @@ export function NuevoUsuarioModal() {
       {abierto && (
         <div
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 sm:items-center sm:p-4"
-          onClick={() => setAbierto(false)}
+          onClick={() => !cargando && setAbierto(false)}
         >
           <div
             className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-[#F1F5F9] shadow-2xl sm:rounded-3xl"
@@ -159,7 +243,7 @@ export function NuevoUsuarioModal() {
                     Crear cuenta de acceso
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Asigna credenciales, foto y curso para docentes o dirección
+                    Asigna credenciales, foto, curso y grados para docentes
                   </p>
                 </div>
               </div>
@@ -167,7 +251,8 @@ export function NuevoUsuarioModal() {
               <button
                 type="button"
                 onClick={() => setAbierto(false)}
-                className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                disabled={cargando}
+                className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-800 hover:text-white disabled:opacity-50"
                 aria-label="Cerrar modal"
               >
                 <X className="h-5 w-5" />
@@ -202,6 +287,7 @@ export function NuevoUsuarioModal() {
                   <div className="flex items-center gap-3">
                     <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#0f172a] text-blue-400">
                       {previewFoto ? (
+                        // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={previewFoto}
                           alt="Vista previa"
@@ -344,13 +430,77 @@ export function NuevoUsuarioModal() {
                     </div>
                   </div>
                 </div>
+
+                {/* Grados asignados (solo aplica a docentes) */}
+                {rol === 'docente' && (
+                  <div className="space-y-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                        <Layers className="h-3.5 w-3.5 text-blue-600" />
+                        <span>Grados asignados para gestionar alumnos</span>
+                      </label>
+                      <span className="tabular-nums text-[11px] font-semibold text-slate-500">
+                        {gradosSeleccionados.length} seleccionados
+                      </span>
+                    </div>
+
+                    {opcionesGrados.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {opcionesGrados.map((grado) => {
+                          const activo = gradosSeleccionados.some(
+                            (g) => claveGrado(g) === claveGrado(grado)
+                          )
+                          return (
+                            <button
+                              key={claveGrado(grado)}
+                              type="button"
+                              onClick={() => alternarGrado(grado)}
+                              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                                activo
+                                  ? 'bg-blue-600 text-white shadow-xs'
+                                  : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {grado}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={nuevoGrado}
+                        onChange={(e) => setNuevoGrado(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            agregarGradoPersonalizado()
+                          }
+                        }}
+                        placeholder="Agregar otro grado (ej. 5to Administración)"
+                        className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-600 focus:ring-4 focus:ring-blue-600/10"
+                      />
+                      <button
+                        type="button"
+                        onClick={agregarGradoPersonalizado}
+                        className="inline-flex items-center gap-1 rounded-xl bg-[#0f172a] px-3 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>Agregar</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:justify-end">
                 <button
                   type="button"
                   onClick={() => setAbierto(false)}
-                  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50"
+                  disabled={cargando}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
                 >
                   Cancelar
                 </button>
@@ -376,3 +526,5 @@ export function NuevoUsuarioModal() {
     </>
   )
 }
+
+export default NuevoUsuarioModal

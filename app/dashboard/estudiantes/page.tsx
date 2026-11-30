@@ -15,22 +15,39 @@ export default async function EstudiantesPage() {
 
   const { data: perfil } = await supabase
     .from('perfiles')
-    .select('rol')
+    .select('rol, grados_asignados')
     .eq('id', user.id)
-    .single()
+    .single<{ rol: string; grados_asignados: string[] | null }>()
 
   if (!perfil || !['director', 'docente'].includes(perfil.rol)) {
     redirect('/dashboard')
   }
 
-  const { data: estudiantes } = await supabase
+  const esDirector = perfil.rol === 'director'
+  const gradosAsignados = (perfil.grados_asignados ?? [])
+    .map((g) => g.trim())
+    .filter(Boolean)
+
+  let consultaEstudiantes = supabase
     .from('estudiantes')
     .select(
-  'id, codigo_personal, nombres, apellidos, grado, telefono_encargado, activo, foto_url'
-)
+      'id, codigo_personal, nombres, apellidos, grado, telefono_encargado, activo, foto_url'
+    )
     .order('apellidos', { ascending: true })
 
-  const lista = estudiantes ?? []
+  // Respaldo en servidor: docente solo ve activos de sus grados asignados
+  if (!esDirector) {
+    consultaEstudiantes = consultaEstudiantes.eq('activo', true)
+    if (gradosAsignados.length > 0) {
+      consultaEstudiantes = consultaEstudiantes.in('grado', gradosAsignados)
+    }
+  }
+
+  const { data: estudiantes } = await consultaEstudiantes
+
+  const lista =
+    !esDirector && gradosAsignados.length === 0 ? [] : (estudiantes ?? [])
+
   const totalRegistrados = lista.length
   const totalActivos = lista.filter((e) => e.activo).length
   const gradosUnicos = new Set(
@@ -41,7 +58,11 @@ export default async function EstudiantesPage() {
     {
       titulo: 'Total Estudiantes',
       valor: totalRegistrados,
-      subtexto: 'Ciclo escolar actual',
+      subtexto: esDirector
+        ? 'Ciclo escolar actual'
+        : gradosAsignados.length > 0
+          ? `${gradosAsignados.length} grado(s) asignado(s)`
+          : 'Sin grados asignados',
       icon: Users,
       gradiente: 'from-blue-600 to-blue-700',
       sombra: 'shadow-blue-600/20',
@@ -80,10 +101,24 @@ export default async function EstudiantesPage() {
           </p>
         </div>
 
-        <NuevoEstudianteModal>
-          <FormularioEstudiante />
-        </NuevoEstudianteModal>
+        {(esDirector || gradosAsignados.length > 0) && (
+          <NuevoEstudianteModal>
+            <FormularioEstudiante
+              rol={perfil.rol as 'director' | 'docente'}
+              gradosPermitidos={gradosAsignados}
+            />
+          </NuevoEstudianteModal>
+        )}
       </div>
+
+      {/* Aviso si el docente aún no tiene grados configurados por el director */}
+      {!esDirector && gradosAsignados.length === 0 && (
+        <div className="rounded-3xl border border-amber-200 bg-amber-50/90 p-5 text-sm font-medium text-amber-900">
+          Aún no tienes grados asignados en tu perfil. Solicita al director que
+          configure tus grados en el módulo de <strong>Usuarios</strong> para
+          visualizar e inscribir estudiantes.
+        </div>
+      )}
 
       {/* KPIs Bento */}
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -120,8 +155,12 @@ export default async function EstudiantesPage() {
         })}
       </div>
 
-      {/* Directorio con buscador destacado + tarjetas por grado */}
-      <DirectorioEstudiantes estudiantes={lista} />
+      {/* Directorio con buscador destacado + edición + baja/eliminación (solo director) */}
+      <DirectorioEstudiantes
+        estudiantes={lista}
+        rol={perfil.rol as 'director' | 'docente'}
+        gradosPermitidos={gradosAsignados}
+      />
     </div>
   )
 }

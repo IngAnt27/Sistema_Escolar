@@ -5,6 +5,11 @@ import { createClient as createAdminClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { createClient } from '@/lib/supabase/server'
 
+const gradosAsignadosSchema = z
+  .array(z.string().trim().min(1))
+  .optional()
+  .default([])
+
 const crearUsuarioSchema = z.object({
   nombre_completo: z
     .string()
@@ -18,6 +23,7 @@ const crearUsuarioSchema = z.object({
     message: 'Selecciona un rol válido.',
   }),
   curso: z.string().trim().max(100).optional().nullable(),
+  grados_asignados: gradosAsignadosSchema,
   foto_url: z.string().trim().url().optional().nullable(),
 })
 
@@ -32,11 +38,22 @@ const actualizarUsuarioSchema = z.object({
     message: 'Selecciona un rol válido.',
   }),
   curso: z.string().trim().max(100).optional().nullable(),
+  grados_asignados: gradosAsignadosSchema,
   foto_url: z.string().trim().url().optional().nullable(),
 })
 
 export type CrearUsuarioInput = z.infer<typeof crearUsuarioSchema>
 export type ActualizarUsuarioInput = z.infer<typeof actualizarUsuarioSchema>
+
+function normalizarGrados(
+  rol: 'director' | 'docente',
+  grados?: string[]
+): string[] {
+  if (rol === 'director') return []
+  return Array.from(
+    new Set((grados ?? []).map((g) => g.trim()).filter(Boolean))
+  )
+}
 
 async function verificarDirectorYAdmin() {
   const supabase = await createClient()
@@ -83,6 +100,11 @@ export async function crearUsuario(datos: CrearUsuarioInput) {
   if ('error' in check) return { error: check.error }
   const { supabaseAdmin } = check
 
+  const gradosLimpios = normalizarGrados(
+    validacion.data.rol,
+    validacion.data.grados_asignados
+  )
+
   const { data: creado, error: errorAuth } =
     await supabaseAdmin.auth.admin.createUser({
       email: validacion.data.email,
@@ -107,6 +129,7 @@ export async function crearUsuario(datos: CrearUsuarioInput) {
     email: validacion.data.email,
     rol: validacion.data.rol,
     curso: validacion.data.curso || null,
+    grados_asignados: gradosLimpios,
     foto_url: validacion.data.foto_url || null,
   })
 
@@ -115,6 +138,7 @@ export async function crearUsuario(datos: CrearUsuarioInput) {
   }
 
   revalidatePath('/dashboard/usuarios')
+  revalidatePath('/dashboard/estudiantes')
   return { ok: true }
 }
 
@@ -127,6 +151,11 @@ export async function actualizarUsuario(datos: ActualizarUsuarioInput) {
   const check = await verificarDirectorYAdmin()
   if ('error' in check) return { error: check.error }
   const { supabaseAdmin } = check
+
+  const gradosLimpios = normalizarGrados(
+    validacion.data.rol,
+    validacion.data.grados_asignados
+  )
 
   // 1. Actualizar correo y metadatos en Supabase Auth
   const { error: errorAuth } = await supabaseAdmin.auth.admin.updateUserById(
@@ -153,6 +182,7 @@ export async function actualizarUsuario(datos: ActualizarUsuarioInput) {
       email: validacion.data.email,
       rol: validacion.data.rol,
       curso: validacion.data.curso || null,
+      grados_asignados: gradosLimpios,
       foto_url: validacion.data.foto_url || null,
     })
     .eq('id', validacion.data.id)
@@ -162,5 +192,6 @@ export async function actualizarUsuario(datos: ActualizarUsuarioInput) {
   }
 
   revalidatePath('/dashboard/usuarios')
+  revalidatePath('/dashboard/estudiantes')
   return { ok: true }
 }

@@ -19,6 +19,11 @@ import {
 import { createClient } from '@/lib/supabase/client'
 import { crearEstudiante } from '@/app/actions/estudiantes'
 
+interface FormularioEstudianteProps {
+  rol?: 'director' | 'docente'
+  gradosPermitidos?: string[]
+}
+
 function obtenerExtensionArchivo(archivo: Blob | File): string {
   if ('name' in archivo && typeof archivo.name === 'string') {
     const partes = archivo.name.split('.')
@@ -38,7 +43,13 @@ function obtenerExtensionArchivo(archivo: Blob | File): string {
   return 'jpg'
 }
 
-export function FormularioEstudiante() {
+export function FormularioEstudiante({
+  rol = 'director',
+  gradosPermitidos = [],
+}: FormularioEstudianteProps) {
+  const esDocenteConRestriccion = rol === 'docente' && gradosPermitidos.length > 0
+  const gradoInicial = esDocenteConRestriccion ? gradosPermitidos[0] : ''
+
   const router = useRouter()
   const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -54,7 +65,7 @@ export function FormularioEstudiante() {
   const [codigoPersonal, setCodigoPersonal] = useState('')
   const [nombres, setNombres] = useState('')
   const [apellidos, setApellidos] = useState('')
-  const [grado, setGrado] = useState('')
+  const [grado, setGrado] = useState(gradoInicial)
   const [telefonoEncargado, setTelefonoEncargado] = useState('')
 
   const [camaraActiva, setCamaraActiva] = useState(false)
@@ -171,7 +182,7 @@ export function FormularioEstudiante() {
     setCodigoPersonal('')
     setNombres('')
     setApellidos('')
-    setGrado('')
+    setGrado(gradoInicial)
     setTelefonoEncargado('')
     if (fotoRespaldoUrl) URL.revokeObjectURL(fotoRespaldoUrl)
     setFotoRespaldoUrl(null)
@@ -451,15 +462,32 @@ export function FormularioEstudiante() {
               </label>
               <div className="relative">
                 <BookOpen className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="grado"
-                  name="grado"
-                  required
-                  value={grado}
-                  onChange={(e) => setGrado(e.target.value)}
-                  placeholder="5to Administración"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10"
-                />
+                {esDocenteConRestriccion ? (
+                  <select
+                    id="grado"
+                    name="grado"
+                    required
+                    value={grado}
+                    onChange={(e) => setGrado(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10"
+                  >
+                    {gradosPermitidos.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="grado"
+                    name="grado"
+                    required
+                    value={grado}
+                    onChange={(e) => setGrado(e.target.value)}
+                    placeholder="5to Administración"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10"
+                  />
+                )}
               </div>
             </div>
 

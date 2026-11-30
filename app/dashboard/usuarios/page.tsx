@@ -5,6 +5,7 @@ import {
   GraduationCap,
   Mail,
   BookOpen,
+  Layers,
 } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { NuevoUsuarioModal } from '@/components/usuarios/NuevoUsuarioModal'
@@ -12,6 +13,29 @@ import {
   EditarUsuarioModal,
   type UsuarioEditable,
 } from '@/components/usuarios/EditarUsuarioModal'
+
+function claveGrado(grado: string): string {
+  return grado
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+}
+
+function deduplicarGrados(grados: string[] | null | undefined): string[] {
+  const vistos = new Set<string>()
+  const resultado: string[] = []
+  for (const raw of grados ?? []) {
+    const limpio = raw.trim()
+    if (!limpio) continue
+    const clave = claveGrado(limpio)
+    if (!vistos.has(clave)) {
+      vistos.add(clave)
+      resultado.push(limpio)
+    }
+  }
+  return resultado
+}
 
 export default async function UsuariosPage() {
   const supabase = await createClient()
@@ -29,14 +53,25 @@ export default async function UsuariosPage() {
 
   if (perfilActual?.rol !== 'director') redirect('/dashboard')
 
-  const { data: perfiles } = await supabase
-    .from('perfiles')
-    .select('id, nombre_completo, email, rol, curso, foto_url')
-    .order('rol', { ascending: true })
+  const [{ data: perfiles }, { data: filasGrados }] = await Promise.all([
+    supabase
+      .from('perfiles')
+      .select(
+        'id, nombre_completo, email, rol, curso, foto_url, grados_asignados'
+      )
+      .order('rol', { ascending: true }),
+    supabase.from('estudiantes').select('grado'),
+  ])
 
   const lista = (perfiles ?? []) as UsuarioEditable[]
   const totalDirectores = lista.filter((u) => u.rol === 'director').length
   const totalDocentes = lista.filter((u) => u.rol === 'docente').length
+
+  const gradosDisponibles = deduplicarGrados(
+    (filasGrados ?? []).map((f) => f.grado ?? '')
+  ).sort((a, b) =>
+    a.localeCompare(b, 'es', { numeric: true, sensitivity: 'base' })
+  )
 
   const kpis = [
     {
@@ -83,11 +118,12 @@ export default async function UsuariosPage() {
             </span>
           </div>
           <p className="mt-1 text-sm text-slate-500">
-            Administra los accesos, fotografías y cursos del personal
+            Administra los accesos, fotografías, cursos y grados asignados al
+            personal
           </p>
         </div>
 
-        <NuevoUsuarioModal />
+        <NuevoUsuarioModal gradosDisponibles={gradosDisponibles} />
       </div>
 
       {/* KPIs Bento */}
@@ -133,7 +169,8 @@ export default async function UsuariosPage() {
               Personal Registrado
             </h2>
             <p className="text-xs text-slate-500">
-              Credenciales institucionales con curso asignado y edición rápida
+              Credenciales institucionales con curso, grados asignados y edición
+              rápida
             </p>
           </div>
           <span className="tabular-nums inline-flex items-center rounded-full bg-white px-3 py-1 text-xs font-semibold text-slate-700 ring-1 ring-slate-200/80">
@@ -166,6 +203,7 @@ export default async function UsuariosPage() {
                 .toUpperCase()
               const esActual = u.id === user.id
               const esDirector = u.rol === 'director'
+              const gradosDocente = deduplicarGrados(u.grados_asignados)
 
               return (
                 <article
@@ -224,6 +262,7 @@ export default async function UsuariosPage() {
                     {/* Foto grande centrada */}
                     <div className="relative z-10 -mt-14 mb-3 flex h-28 w-28 shrink-0 items-center justify-center overflow-hidden rounded-3xl border-4 border-white bg-gradient-to-br from-blue-600 to-slate-900 text-2xl font-extrabold text-white shadow-lg ring-1 ring-slate-200/80">
                       {u.foto_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
                         <img
                           src={u.foto_url}
                           alt={nombre}
@@ -248,7 +287,7 @@ export default async function UsuariosPage() {
                     </p>
 
                     {/* Bloque del Curso */}
-                    <div className="mt-4 w-full rounded-2xl bg-slate-50 px-4 py-3 text-left ring-1 ring-slate-100">
+                    <div className="mt-4 w-full space-y-2.5 rounded-2xl bg-slate-50 px-4 py-3 text-left ring-1 ring-slate-100">
                       <div className="flex items-center gap-3">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-blue-600 shadow-2xs ring-1 ring-slate-200/70">
                           <BookOpen className="h-4 w-4" />
@@ -262,6 +301,31 @@ export default async function UsuariosPage() {
                           </p>
                         </div>
                       </div>
+
+                      {!esDirector && (
+                        <div className="border-t border-slate-200/70 pt-2.5">
+                          <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            <Layers className="h-3 w-3 text-emerald-600" />
+                            <span>Grados asignados</span>
+                          </div>
+                          {gradosDocente.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {gradosDocente.map((g) => (
+                                <span
+                                  key={claveGrado(g)}
+                                  className="rounded-lg bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200/70"
+                                >
+                                  {g}
+                                </span>
+                              ))}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-amber-700">
+                              Sin grados asignados todavía
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -270,7 +334,10 @@ export default async function UsuariosPage() {
                     <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                       Personal Activo
                     </span>
-                    <EditarUsuarioModal usuario={u} />
+                    <EditarUsuarioModal
+                      usuario={u}
+                      gradosDisponibles={gradosDisponibles}
+                    />
                   </div>
                 </article>
               )

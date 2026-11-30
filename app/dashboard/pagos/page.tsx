@@ -10,6 +10,11 @@ import {
 import { createClient } from '@/lib/supabase/server'
 import { FormularioPago } from '@/components/pagos/FormularioPago'
 import { NuevoPagoModal } from '@/components/pagos/NuevoPagoModal'
+import {
+  ReporteMorososModal,
+  type EstudianteMorosidad,
+  type PagoMorosidad,
+} from '@/components/pagos/ReporteMorososModal'
 
 interface PagoRow {
   id: string
@@ -52,23 +57,34 @@ export default async function PagosPage() {
     timeZone: 'America/Guatemala',
   }).format(new Date())
 
+  const anioActual = fechaHoy.slice(0, 4)
   const inicioMes = `${fechaHoy.slice(0, 7)}-01`
+  const inicioAnio = `${anioActual}-01-01`
+  const mesActualIndex = Math.min(
+    Math.max(Number(fechaHoy.slice(5, 7)) - 1, 0),
+    9
+  )
 
-  const [{ data: estudiantes }, { data: pagos }] = await Promise.all([
-    supabase
-      .from('estudiantes')
-      .select('id, nombres, apellidos, grado')
-      .eq('activo', true)
-      .order('apellidos', { ascending: true }),
-    supabase
-      .from('pagos')
-      .select(
-        'id, concepto, mes_correspondiente, monto, metodo_pago, numero_recibo, fecha_pago, estudiantes(nombres, apellidos, grado)'
-      )
-      .order('fecha_pago', { ascending: false })
-      .order('created_at', { ascending: false })
-      .limit(50),
-  ])
+  const [{ data: estudiantes }, { data: pagos }, { data: pagosAnio }] =
+    await Promise.all([
+      supabase
+        .from('estudiantes')
+        .select('id, codigo_personal, nombres, apellidos, grado, telefono_encargado')
+        .eq('activo', true)
+        .order('apellidos', { ascending: true }),
+      supabase
+        .from('pagos')
+        .select(
+          'id, concepto, mes_correspondiente, monto, metodo_pago, numero_recibo, fecha_pago, estudiantes(nombres, apellidos, grado)'
+        )
+        .order('fecha_pago', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(50),
+      supabase
+        .from('pagos')
+        .select('id, estudiante_id, concepto, mes_correspondiente, monto, fecha_pago')
+        .gte('fecha_pago', inicioAnio),
+    ])
 
   const listaPagos = (pagos ?? []) as PagoRow[]
   const totalMes = listaPagos
@@ -107,8 +123,8 @@ export default async function PagosPage() {
   ]
 
   return (
-    <div className="mx-auto max-w-7xl space-y-7">
-      {/* Encabezado + Botón Registrar Pago */}
+    <div className="mx-auto max-w-7xl space-y-7 print:hidden">
+      {/* Encabezado + Botones de Acción */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <div className="flex items-center gap-2">
@@ -125,9 +141,17 @@ export default async function PagosPage() {
           </p>
         </div>
 
-        <NuevoPagoModal>
-          <FormularioPago estudiantes={estudiantes ?? []} fechaHoy={fechaHoy} />
-        </NuevoPagoModal>
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <ReporteMorososModal
+            estudiantes={(estudiantes ?? []) as EstudianteMorosidad[]}
+            pagos={(pagosAnio ?? []) as PagoMorosidad[]}
+            mesActualIndex={mesActualIndex}
+          />
+
+          <NuevoPagoModal>
+            <FormularioPago estudiantes={estudiantes ?? []} fechaHoy={fechaHoy} />
+          </NuevoPagoModal>
+        </div>
       </div>
 
       {/* KPIs Bento */}
