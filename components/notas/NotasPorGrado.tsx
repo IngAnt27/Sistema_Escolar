@@ -8,6 +8,7 @@ import {
   Award,
   BookOpen,
   CheckCircle2,
+  Download,
   GraduationCap,
   Layers,
   Printer,
@@ -17,6 +18,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react'
+import { descargarCsv } from '@/lib/utils/exportarCsv'
 
 // 👇 Edita aquí el nombre oficial y las rutas de tus logos en la carpeta /public
 const INSTITUCION = {
@@ -387,6 +389,69 @@ export function NotasPorGrado({
       month: 'long',
       year: 'numeric',
     })
+    function exportarNotasCsv() {
+      if (detalleGrado.filas.length === 0) return
+
+      const encabezados = esGeneral
+        ? [
+            'No.',
+            'Código Personal',
+            'Apellidos',
+            'Nombres',
+            'Bloque I',
+            'Bloque II',
+            'Bloque III',
+            'Bloque IV',
+            'Promedio Final',
+            'Estado',
+          ]
+        : [
+            'No.',
+            'Código Personal',
+            'Apellidos',
+            'Nombres',
+            'Tareas Evaluadas',
+            `Nota ${seccionObj!.titulo}`,
+            'Estado',
+          ]
+
+      const filas = detalleGrado.filas.map((f, idx) =>
+        esGeneral
+          ? [
+              idx + 1,
+              f.codigo_personal ?? '',
+              f.apellidos,
+              f.nombres,
+              f.b1,
+              f.b2,
+              f.b3,
+              f.b4,
+              f.acumulado,
+              f.aprobado ? 'Aprobado' : 'Reprobado',
+            ]
+          : [
+              idx + 1,
+              f.codigo_personal ?? '',
+              f.apellidos,
+              f.nombres,
+              f.tareasCount,
+              f.acumulado,
+              f.aprobado ? 'Aprobado' : 'Reprobado',
+            ]
+      )
+
+      const gradoSlug = claveGrado(grupoSeleccionado!.nombre).replace(/\s+/g, '_')
+      const materiaSlug =
+        materiaActiva === 'todas'
+          ? 'todas'
+          : claveGrado(materiaActiva).replace(/\s+/g, '_')
+
+      descargarCsv(
+        `notas_${gradoSlug}_bloque_${seccionObj!.id}_${materiaSlug}.csv`,
+        encabezados,
+        filas
+      )
+    }
 
     return (
       <div className="space-y-6 print:space-y-0">
@@ -448,6 +513,16 @@ export function NotasPorGrado({
               />
             </div>
 
+<button
+              type="button"
+              onClick={exportarNotasCsv}
+              disabled={detalleGrado.filas.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 shadow-xs transition hover:border-emerald-300 hover:bg-emerald-100 disabled:opacity-50"
+            >
+              <Download className="h-4 w-4 text-emerald-600" />
+              <span>Exportar Excel</span>
+            </button>
+            
             <button
               type="button"
               onClick={() => window.print()}

@@ -10,6 +10,7 @@ import {
   BookOpen,
   Phone,
   GraduationCap,
+  Calendar,
   Loader2,
   RotateCcw,
   Camera,
@@ -22,6 +23,7 @@ import { crearEstudiante } from '@/app/actions/estudiantes'
 interface FormularioEstudianteProps {
   rol?: 'director' | 'docente'
   gradosPermitidos?: string[]
+  anioActual?: number
 }
 
 function obtenerExtensionArchivo(archivo: Blob | File): string {
@@ -46,6 +48,7 @@ function obtenerExtensionArchivo(archivo: Blob | File): string {
 export function FormularioEstudiante({
   rol = 'director',
   gradosPermitidos = [],
+  anioActual = new Date().getFullYear(),
 }: FormularioEstudianteProps) {
   const esDocenteConRestriccion = rol === 'docente' && gradosPermitidos.length > 0
   const gradoInicial = esDocenteConRestriccion ? gradosPermitidos[0] : ''
@@ -66,6 +69,7 @@ export function FormularioEstudiante({
   const [nombres, setNombres] = useState('')
   const [apellidos, setApellidos] = useState('')
   const [grado, setGrado] = useState(gradoInicial)
+  const [cicloEscolar, setCicloEscolar] = useState<number>(anioActual)
   const [telefonoEncargado, setTelefonoEncargado] = useState('')
 
   const [camaraActiva, setCamaraActiva] = useState(false)
@@ -183,6 +187,7 @@ export function FormularioEstudiante({
     setNombres('')
     setApellidos('')
     setGrado(gradoInicial)
+    setCicloEscolar(anioActual)
     setTelefonoEncargado('')
     if (fotoRespaldoUrl) URL.revokeObjectURL(fotoRespaldoUrl)
     setFotoRespaldoUrl(null)
@@ -192,7 +197,6 @@ export function FormularioEstudiante({
     setReinicioCamara((n) => n + 1)
   }
 
-  // Captura automáticamente el fotograma actual del video al guardar
   function capturarFotoDesdeCamara(): Promise<Blob | null> {
     return new Promise((resolve) => {
       const video = videoRef.current
@@ -219,7 +223,6 @@ export function FormularioEstudiante({
       const sx = (vw - lado) / 2
       const sy = (vh - lado) / 2
 
-      // Efecto espejo natural en cámara frontal
       if (facingMode === 'user') {
         ctx.translate(size, 0)
         ctx.scale(-1, 1)
@@ -284,6 +287,7 @@ export function FormularioEstudiante({
       nombres: nombres.trim(),
       apellidos: apellidos.trim(),
       grado: grado.trim(),
+      ciclo_escolar: cicloEscolar,
       telefono_encargado: telefonoEncargado.trim(),
       foto_url: fotoUrl,
     })
@@ -305,10 +309,8 @@ export function FormularioEstudiante({
 
   return (
     <form onSubmit={manejarEnvio} className="space-y-5">
-      {/* Canvas oculto para capturar la foto al enviar */}
       <canvas ref={canvasRef} className="hidden" />
 
-      {/* Alerta */}
       {mensaje && (
         <div
           className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm font-medium ${
@@ -326,7 +328,6 @@ export function FormularioEstudiante({
         </div>
       )}
 
-      {/* Vista dividida */}
       <div className="grid gap-6 lg:grid-cols-12 lg:items-stretch">
         {/* Columna izquierda: Datos del estudiante */}
         <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-xs sm:p-6 lg:col-span-7">
@@ -385,25 +386,52 @@ export function FormularioEstudiante({
               </div>
             </div>
 
-            {/* Código personal */}
-            <div>
-              <label
-                htmlFor="codigo_personal"
-                className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-500"
-              >
-                Código personal
-              </label>
-              <div className="relative">
-                <Hash className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  id="codigo_personal"
-                  name="codigo_personal"
-                  required
-                  value={codigoPersonal}
-                  onChange={(e) => setCodigoPersonal(e.target.value)}
-                  placeholder="A123BCD"
-                  className="tabular-nums w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3.5 font-mono text-sm font-semibold text-slate-900 outline-none transition placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10"
-                />
+            {/* Código personal + Ciclo Escolar */}
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="codigo_personal"
+                  className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                >
+                  Código personal
+                </label>
+                <div className="relative">
+                  <Hash className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="codigo_personal"
+                    name="codigo_personal"
+                    required
+                    value={codigoPersonal}
+                    onChange={(e) => setCodigoPersonal(e.target.value)}
+                    placeholder="A123BCD"
+                    className="tabular-nums w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-10 pr-3.5 font-mono text-sm font-semibold text-slate-900 outline-none transition placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="ciclo_escolar"
+                  className="mb-1.5 block text-[11px] font-bold uppercase tracking-wider text-slate-500"
+                >
+                  Ciclo Escolar
+                </label>
+                <div className="relative">
+                  <Calendar className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <select
+                    id="ciclo_escolar"
+                    name="ciclo_escolar"
+                    value={cicloEscolar}
+                    onChange={(e) => setCicloEscolar(Number(e.target.value))}
+                    className="tabular-nums w-full rounded-xl border border-slate-200 bg-slate-50/70 py-2.5 pl-9 pr-3 text-sm font-bold text-slate-900 outline-none transition focus:border-blue-600 focus:bg-white focus:ring-4 focus:ring-blue-600/10"
+                  >
+                    {[anioActual - 1, anioActual, anioActual + 1].map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -531,7 +559,7 @@ export function FormularioEstudiante({
                 <GraduationCap className="h-4 w-4" />
               </div>
               <span className="text-sm font-black tracking-widest text-white">
-                KORA
+                KORA · {cicloEscolar}
               </span>
             </div>
 

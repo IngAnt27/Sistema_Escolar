@@ -4,6 +4,11 @@ import { createClient } from '@/lib/supabase/server'
 import { FormularioEstudiante } from '@/components/estudiantes/FormularioEstudiante'
 import { NuevoEstudianteModal } from '@/components/estudiantes/NuevoEstudianteModal'
 import { DirectorioEstudiantes } from '@/components/estudiantes/DirectorioEstudiantes'
+import {
+  PromocionGradoModal,
+  type EstudiantePromocion,
+} from '@/components/estudiantes/PromocionGradoModal'
+import { BotonExportarCsv } from '@/components/ui/BotonExportarCsv'
 
 export default async function EstudiantesPage() {
   const supabase = await createClient()
@@ -31,7 +36,7 @@ export default async function EstudiantesPage() {
   let consultaEstudiantes = supabase
     .from('estudiantes')
     .select(
-      'id, codigo_personal, nombres, apellidos, grado, telefono_encargado, activo, foto_url'
+      'id, codigo_personal, nombres, apellidos, grado, ciclo_escolar, porcentaje_beca, telefono_encargado, activo, foto_url'
     )
     .order('apellidos', { ascending: true })
 
@@ -48,6 +53,23 @@ export default async function EstudiantesPage() {
   const lista =
     !esDirector && gradosAsignados.length === 0 ? [] : (estudiantes ?? [])
 
+  const fechaHoy = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Guatemala',
+  }).format(new Date())
+
+  const anioActual = Number(fechaHoy.slice(0, 4))
+
+  const filasEstudiantesCsv = lista.map((e) => [
+    e.codigo_personal ?? '',
+    e.apellidos,
+    e.nombres,
+    e.grado ?? '',
+    e.ciclo_escolar ?? anioActual,
+    `${Number(e.porcentaje_beca ?? 0)}%`,
+    e.telefono_encargado ?? '',
+    e.activo ? 'Activo' : 'Inactivo',
+  ])
+
   const totalRegistrados = lista.length
   const totalActivos = lista.filter((e) => e.activo).length
   const gradosUnicos = new Set(
@@ -59,7 +81,7 @@ export default async function EstudiantesPage() {
       titulo: 'Total Estudiantes',
       valor: totalRegistrados,
       subtexto: esDirector
-        ? 'Ciclo escolar actual'
+        ? `Ciclo escolar ${anioActual}`
         : gradosAsignados.length > 0
           ? `${gradosAsignados.length} grado(s) asignado(s)`
           : 'Sin grados asignados',
@@ -90,25 +112,50 @@ export default async function EstudiantesPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-7">
-      {/* Encabezado + Botón flotante de nuevo estudiante */}
+      {/* Encabezado + Botones de acción */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
             Directorio de Estudiantes
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Organización por grado, búsqueda rápida y emisión de carnets QR
+            Organización por grado, promoción de ciclo escolar y emisión de
+            carnets QR
           </p>
         </div>
 
-        {(esDirector || gradosAsignados.length > 0) && (
-          <NuevoEstudianteModal>
-            <FormularioEstudiante
-              rol={perfil.rol as 'director' | 'docente'}
-              gradosPermitidos={gradosAsignados}
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+          <BotonExportarCsv
+            nombreArchivo={`estudiantes_${anioActual}_${fechaHoy}.csv`}
+            encabezados={[
+              'Código Personal',
+              'Apellidos',
+              'Nombres',
+              'Grado',
+              'Ciclo Escolar',
+              'Beca',
+              'Teléfono Encargado',
+              'Estado',
+            ]}
+            filas={filasEstudiantesCsv}
+          />
+
+          {esDirector && (
+            <PromocionGradoModal
+              estudiantes={lista as EstudiantePromocion[]}
+              anioActual={anioActual}
             />
-          </NuevoEstudianteModal>
-        )}
+          )}
+
+          {(esDirector || gradosAsignados.length > 0) && (
+            <NuevoEstudianteModal>
+              <FormularioEstudiante
+                rol={perfil.rol as 'director' | 'docente'}
+                gradosPermitidos={gradosAsignados}
+              />
+            </NuevoEstudianteModal>
+          )}
+        </div>
       </div>
 
       {/* Aviso si el docente aún no tiene grados configurados por el director */}

@@ -13,6 +13,7 @@ const estudianteBaseSchema = z.object({
   nombres: z.string().trim().min(2, 'Ingresa los nombres del estudiante.'),
   apellidos: z.string().trim().min(2, 'Ingresa los apellidos del estudiante.'),
   grado: z.string().trim().min(2, 'Ingresa el grado.'),
+  ciclo_escolar: z.coerce.number().int().min(2020).max(2100).optional(),
   telefono_encargado: z
     .string()
     .trim()
@@ -32,8 +33,20 @@ const actualizarEstudianteSchema = estudianteBaseSchema.extend({
   id: z.string().uuid('Identificador de estudiante inválido.'),
 })
 
+const promocionMasivaSchema = z.object({
+  estudiante_ids: z
+    .array(z.string().uuid())
+    .min(1, 'Selecciona al menos un estudiante para promover.'),
+  grado_origen: z.string().trim().min(2, 'Grado de origen inválido.'),
+  accion: z.enum(['promover', 'graduar']),
+  grado_destino: z.string().trim().optional(),
+  ciclo_origen: z.coerce.number().int().min(2020).max(2100),
+  ciclo_destino: z.coerce.number().int().min(2020).max(2100),
+})
+
 export type CrearEstudianteInput = z.infer<typeof estudianteBaseSchema>
 export type ActualizarEstudianteInput = z.infer<typeof actualizarEstudianteSchema>
+export type PromocionMasivaInput = z.infer<typeof promocionMasivaSchema>
 
 interface PerfilAcceso {
   rol: string
@@ -89,10 +102,14 @@ export async function crearEstudiante(datos: CrearEstudianteInput) {
     }
   }
 
+  const cicloActual =
+    validacion.data.ciclo_escolar ?? new Date().getFullYear()
+
   const { data: nuevoEstudiante, error: errorInsert } = await supabase
     .from('estudiantes')
     .insert({
       ...validacion.data,
+      ciclo_escolar: cicloActual,
       foto_url: validacion.data.foto_url ?? null,
       activo: true,
     })
@@ -114,6 +131,7 @@ export async function crearEstudiante(datos: CrearEstudianteInput) {
     detalles: {
       codigo_personal: validacion.data.codigo_personal,
       grado: validacion.data.grado,
+      ciclo_escolar: cicloActual,
     },
   })
 
@@ -138,7 +156,6 @@ export async function actualizarEstudiante(datos: ActualizarEstudianteInput) {
     return { error: 'No tienes permisos para editar estudiantes.' }
   }
 
-  // Verificar el estudiante actual para validar acceso tanto al grado origen como al destino
   const { data: estudianteActual, error: errorBusqueda } = await supabase
     .from('estudiantes')
     .select('id, grado, activo, foto_url')
@@ -193,6 +210,103 @@ export async function actualizarEstudiante(datos: ActualizarEstudianteInput) {
   revalidatePath('/dashboard')
 
   return { ok: true }
+}
+
+export async function promoverEstudiantesMasivo(datos: PromocionMasivaInput) {
+  const validacion = promocionMasivaSchema.safeParse(datos)
+  if (!validacion.success) {
+    return { error: validacion.error.issues[0]?.message || 'Datos inválidos.' }
+  }
+
+  const {
+    estudiante_ids,
+    grado_origen,
+    accion,
+    grado_destino,
+    ciclo_origen,
+    ciclo_destino,
+  } = validacion.data
+
+  if (accion === 'promover' && (!grado_destino || grado_destino.length < 2)) {
+    return { error: 'Ingresa el grado destino al que pasarán los estudiantes.' }
+  }
+
+  const { supabase, user, perfil } = await obtenerUsuarioYPerfil()
+  if (!user) {
+    return { error: 'Sesión expirada. Inicia sesión nuevamente.' }
+  }
+
+  if (!perfil || perfil.rol !== 'director') {
+    return { error: 'Solo Dirección puede ejecutar la promoción de grado.' }
+  }
+
+  // 1. Registrar historial del ciclo finalizado para cada alumno promovido/graduado
+  const filasHistorial = estudiante_ids.map((estId) => ({
+    estudiante_id: estId,
+    ciclo_escolar: ciclo_origen,
+    grado_cursado: grado_origen,
+    grado_siguiente: accion === 'promover' ? grado_destino!.trim() : 'Graduado / Egresado',
+    estado: accion === 'promover' ? 'promovido' : 'graduado',
+    registrado_por: user.id,
+  }))
+
+  const { error: errorHistorial } = await supabase
+    .from('historial_ciclos')
+    .insert(filasHistorial)
+
+  if (errorHistorial) {
+    return {
+      error:
+        'No se pudo guardar el historial de ciclo. Verifica que la tabla historial_ciclos exista en Supabase.',
+    }
+  }
+
+  // 2. Actualizar estudiantes (promover al siguiente grado/ciclo o graduar como inactivos)
+  const updatePayload =
+    accion === 'promover'
+      ? {
+          grado: grado_destino!.trim(),
+          ciclo_escolar: ciclo_destino,
+          activo: true,
+        }
+      : {
+          ciclo_escolar: ciclo_origen,
+          activo: false,
+        }
+
+  const { error: errorUpdate } = await supabase
+    .from('estudiantes')
+    .update(updatePayload)
+    .in('id', estudiante_ids)
+
+  if (errorUpdate) {
+    return { error: 'No se pudo actualizar el grado de los estudiantes.' }
+  }
+
+  // 3. Registrar en auditoría
+  await supabase.from('auditoria_logs').insert({
+    usuario_id: user.id,
+    accion: accion === 'promover' ? 'PROMOCION_GRADO' : 'GRADUACION_ESTUDIANTES',
+    tabla: 'estudiantes',
+    registro_id: estudiante_ids[0],
+    detalles: {
+      total_estudiantes: estudiante_ids.length,
+      grado_origen,
+      grado_destino: accion === 'promover' ? grado_destino!.trim() : 'Graduado',
+      ciclo_origen,
+      ciclo_destino,
+    },
+  })
+
+  revalidatePath('/dashboard/estudiantes')
+  revalidatePath('/dashboard/notas')
+  revalidatePath('/dashboard/pagos')
+  revalidatePath('/dashboard')
+
+  return {
+    ok: true,
+    total: estudiante_ids.length,
+  }
 }
 
 export async function darDeBajaEstudiante(id: string) {

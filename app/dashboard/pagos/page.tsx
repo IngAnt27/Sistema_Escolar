@@ -15,6 +15,21 @@ import {
   type EstudianteMorosidad,
   type PagoMorosidad,
 } from '@/components/pagos/ReporteMorososModal'
+import { ReciboPagoModal } from '@/components/pagos/ReciboPagoModal'
+import {
+  EstadoCuentaModal,
+  type EstudianteCuenta,
+  type PagoCuenta,
+} from '@/components/pagos/EstadoCuentaModal'
+import {
+  ConfigurarCuotasModal,
+  type CuotaGrado,
+} from '@/components/pagos/ConfigurarCuotasModal'
+import {
+  GestionarBecasModal,
+  type EstudianteBeca,
+} from '@/components/pagos/GestionarBecasModal'
+import { BotonExportarCsv } from '@/components/ui/BotonExportarCsv'
 
 interface PagoRow {
   id: string
@@ -65,32 +80,67 @@ export default async function PagosPage() {
     9
   )
 
-  const [{ data: estudiantes }, { data: pagos }, { data: pagosAnio }] =
-    await Promise.all([
-      supabase
-        .from('estudiantes')
-        .select('id, codigo_personal, nombres, apellidos, grado, telefono_encargado')
-        .eq('activo', true)
-        .order('apellidos', { ascending: true }),
-      supabase
-        .from('pagos')
-        .select(
-          'id, concepto, mes_correspondiente, monto, metodo_pago, numero_recibo, fecha_pago, estudiantes(nombres, apellidos, grado)'
-        )
-        .order('fecha_pago', { ascending: false })
-        .order('created_at', { ascending: false })
-        .limit(50),
-      supabase
-        .from('pagos')
-        .select('id, estudiante_id, concepto, mes_correspondiente, monto, fecha_pago')
-        .gte('fecha_pago', inicioAnio),
-    ])
+  const [
+    { data: estudiantes },
+    { data: pagos },
+    { data: pagosAnio },
+    { data: cuotas },
+  ] = await Promise.all([
+    supabase
+      .from('estudiantes')
+      .select(
+        'id, codigo_personal, nombres, apellidos, grado, telefono_encargado, porcentaje_beca'
+      )
+      .eq('activo', true)
+      .order('apellidos', { ascending: true }),
+    supabase
+      .from('pagos')
+      .select(
+        'id, concepto, mes_correspondiente, monto, metodo_pago, numero_recibo, fecha_pago, estudiantes(nombres, apellidos, grado)'
+      )
+      .order('fecha_pago', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(50),
+    supabase
+      .from('pagos')
+      .select(
+        'id, estudiante_id, concepto, mes_correspondiente, monto, metodo_pago, numero_recibo, fecha_pago'
+      )
+      .gte('fecha_pago', inicioAnio),
+    supabase
+      .from('configuracion_cuotas')
+      .select('grado, cuota_inscripcion, cuota_colegiatura, cuota_examen'),
+  ])
 
   const listaPagos = (pagos ?? []) as PagoRow[]
+  const filasPagosCsv = listaPagos.map((p) => {
+    const est = Array.isArray(p.estudiantes) ? p.estudiantes[0] : p.estudiantes
+    return [
+      p.fecha_pago,
+      p.numero_recibo,
+      `${est?.apellidos ?? ''}, ${est?.nombres ?? ''}`.trim(),
+      est?.grado ?? '',
+      p.concepto,
+      p.mes_correspondiente ?? 'No aplica',
+      p.metodo_pago,
+      Number(p.monto).toFixed(2),
+    ]
+  })
+
   const totalMes = listaPagos
     .filter((p) => p.fecha_pago >= inicioMes)
     .reduce((acc, p) => acc + Number(p.monto), 0)
   const totalGeneral = listaPagos.reduce((acc, p) => acc + Number(p.monto), 0)
+
+  const gradosUnicos = Array.from(
+    new Set((estudiantes ?? []).map((e) => e.grado?.trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }))
+
+  const cuotasPorGrado = (cuotas ?? []) as CuotaGrado[]
+
+  // Correlativo automático del año (ej. REC-2026-0001)
+  const correlativo = (pagosAnio?.length ?? 0) + 1
+  const siguienteRecibo = `REC-${anioActual}-${String(correlativo).padStart(4, '0')}`
 
   const kpis = [
     {
@@ -141,15 +191,51 @@ export default async function PagosPage() {
           </p>
         </div>
 
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center">
+          <ConfigurarCuotasModal
+            grados={gradosUnicos}
+            cuotasIniciales={cuotasPorGrado}
+          />
+
+          <GestionarBecasModal
+            estudiantes={(estudiantes ?? []) as EstudianteBeca[]}
+          />
+
+          <EstadoCuentaModal
+            estudiantes={(estudiantes ?? []) as EstudianteCuenta[]}
+            pagos={(pagosAnio ?? []) as PagoCuenta[]}
+            anioActual={anioActual}
+          />
+
           <ReporteMorososModal
             estudiantes={(estudiantes ?? []) as EstudianteMorosidad[]}
             pagos={(pagosAnio ?? []) as PagoMorosidad[]}
             mesActualIndex={mesActualIndex}
+            cuotasPorGrado={cuotasPorGrado}
+          />
+
+          <BotonExportarCsv
+            nombreArchivo={`pagos_${anioActual}_${fechaHoy}.csv`}
+            encabezados={[
+              'Fecha',
+              'No. Recibo',
+              'Estudiante',
+              'Grado',
+              'Concepto',
+              'Mes',
+              'Método de Pago',
+              'Monto (GTQ)',
+            ]}
+            filas={filasPagosCsv}
           />
 
           <NuevoPagoModal>
-            <FormularioPago estudiantes={estudiantes ?? []} fechaHoy={fechaHoy} />
+            <FormularioPago
+              estudiantes={estudiantes ?? []}
+              fechaHoy={fechaHoy}
+              siguienteRecibo={siguienteRecibo}
+              cuotasPorGrado={cuotasPorGrado}
+            />
           </NuevoPagoModal>
         </div>
       </div>
@@ -233,6 +319,7 @@ export default async function PagosPage() {
                 const est = Array.isArray(p.estudiantes)
                   ? p.estudiantes[0]
                   : p.estudiantes
+                const nombreCompleto = `${est?.apellidos ?? ''}, ${est?.nombres ?? ''}`.trim()
                 return (
                   <div key={p.id} className="space-y-3 p-4">
                     <div className="flex items-start justify-between gap-3">
@@ -261,15 +348,31 @@ export default async function PagosPage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between text-[11px] text-slate-500">
-                      <span className="tabular-nums inline-flex items-center gap-1 font-mono font-semibold text-slate-700">
-                        <Hash className="h-3 w-3 text-slate-400" />
-                        {p.numero_recibo}
-                      </span>
-                      <span className="tabular-nums inline-flex items-center gap-1 font-mono">
-                        <Calendar className="h-3 w-3 text-slate-400" />
-                        {p.fecha_pago}
-                      </span>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <div className="flex items-center gap-3">
+                        <span className="tabular-nums inline-flex items-center gap-1 font-mono font-semibold text-slate-700">
+                          <Hash className="h-3 w-3 text-slate-400" />
+                          {p.numero_recibo}
+                        </span>
+                        <span className="tabular-nums inline-flex items-center gap-1 font-mono">
+                          <Calendar className="h-3 w-3 text-slate-400" />
+                          {p.fecha_pago}
+                        </span>
+                      </div>
+
+                      <ReciboPagoModal
+                        pago={{
+                          id: p.id,
+                          numero_recibo: p.numero_recibo,
+                          fecha_pago: p.fecha_pago,
+                          concepto: p.concepto,
+                          mes_correspondiente: p.mes_correspondiente,
+                          metodo_pago: p.metodo_pago,
+                          monto: Number(p.monto),
+                          estudianteNombre: nombreCompleto,
+                          estudianteGrado: est?.grado ?? '',
+                        }}
+                      />
                     </div>
                   </div>
                 )
@@ -287,6 +390,7 @@ export default async function PagosPage() {
                     <th className="px-6 py-3.5">Concepto</th>
                     <th className="px-6 py-3.5">Método</th>
                     <th className="px-6 py-3.5 text-right">Monto</th>
+                    <th className="px-6 py-3.5 text-right">Comprobante</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -294,6 +398,7 @@ export default async function PagosPage() {
                     const est = Array.isArray(p.estudiantes)
                       ? p.estudiantes[0]
                       : p.estudiantes
+                    const nombreCompleto = `${est?.apellidos ?? ''}, ${est?.nombres ?? ''}`.trim()
                     return (
                       <tr
                         key={p.id}
@@ -328,6 +433,21 @@ export default async function PagosPage() {
                         </td>
                         <td className="tabular-nums whitespace-nowrap px-6 py-4 text-right font-extrabold text-emerald-700">
                           {formatoQuetzales(Number(p.monto))}
+                        </td>
+                        <td className="whitespace-nowrap px-6 py-4 text-right">
+                          <ReciboPagoModal
+                            pago={{
+                              id: p.id,
+                              numero_recibo: p.numero_recibo,
+                              fecha_pago: p.fecha_pago,
+                              concepto: p.concepto,
+                              mes_correspondiente: p.mes_correspondiente,
+                              metodo_pago: p.metodo_pago,
+                              monto: Number(p.monto),
+                              estudianteNombre: nombreCompleto,
+                              estudianteGrado: est?.grado ?? '',
+                            }}
+                          />
                         </td>
                       </tr>
                     )

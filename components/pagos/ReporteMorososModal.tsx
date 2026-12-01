@@ -12,6 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import type { CuotaGrado } from '@/components/pagos/ConfigurarCuotasModal'
 
 const INSTITUCION = {
   nombre: 'COLEGIO / INSTITUTO KORA',
@@ -40,6 +41,7 @@ export interface EstudianteMorosidad {
   apellidos: string
   grado: string
   telefono_encargado?: string | null
+  porcentaje_beca?: number | null
 }
 
 export interface PagoMorosidad {
@@ -55,6 +57,7 @@ interface ReporteMorososModalProps {
   estudiantes: EstudianteMorosidad[]
   pagos: PagoMorosidad[]
   mesActualIndex: number // 0 = Enero ... 9 = Octubre
+  cuotasPorGrado?: CuotaGrado[]
 }
 
 interface DetalleRubroAdeudado {
@@ -83,14 +86,21 @@ function normalizarTexto(txt?: string | null) {
     .replace(/[\u0300-\u036f]/g, '')
 }
 
+function aplicarBeca(monto: number, porcentajeBeca?: number | null): number {
+  const beca = Math.min(100, Math.max(0, Number(porcentajeBeca ?? 0)))
+  const resultado = monto * (1 - beca / 100)
+  return Math.round(resultado * 100) / 100
+}
+
 export function ReporteMorososModal({
   estudiantes,
   pagos,
   mesActualIndex,
+  cuotasPorGrado = [],
 }: ReporteMorososModalProps) {
   const [abierto, setAbierto] = useState(false)
 
-  // Deduce tarifa base desde los pagos existentes o usa un valor inicial editable
+  // Respaldo si algún grado no tiene tarifa configurada en configuracion_cuotas
   const tarifasIniciales = useMemo(() => {
     const col = pagos.find(
       (p) => normalizarTexto(p.concepto) === 'colegiatura' && Number(p.monto) > 0
@@ -130,13 +140,17 @@ export function ReporteMorososModal({
     }
   }, [abierto])
 
+  const mapaCuotas = useMemo(() => {
+    return new Map(cuotasPorGrado.map((c) => [normalizarTexto(c.grado), c]))
+  }, [cuotasPorGrado])
+
   const gradosDisponibles = useMemo(() => {
     return Array.from(
       new Set(estudiantes.map((e) => e.grado?.trim()).filter(Boolean))
     ).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }))
   }, [estudiantes])
 
-  // Cálculo automático de alumnos morosos por rubro
+  // Cálculo automático de alumnos morosos por grado, tarifa y beca
   const listaMorosos = useMemo<AlumnoMoroso[]>(() => {
     const mesesEvaluados = MESES_CICLO.slice(0, hastaMesIdx + 1)
     const q = normalizarTexto(busqueda)
@@ -153,20 +167,38 @@ export function ReporteMorososModal({
         if (!textoEst.includes(q)) continue
       }
 
+      // Si tiene 100% de beca, queda exento de morosidad
+      const beca = Math.min(100, Math.max(0, Number(est.porcentaje_beca ?? 0)))
+      if (beca >= 100) continue
+
+      // Tarifa del grado (o respaldo manual si ese grado no tiene cuota configurada)
+      const tarifaGrado = mapaCuotas.get(normalizarTexto(est.grado))
+      const baseInscripcion =
+        tarifaGrado && Number(tarifaGrado.cuota_inscripcion) > 0
+          ? Number(tarifaGrado.cuota_inscripcion)
+          : cuotaInscripcion
+      const baseColegiatura =
+        tarifaGrado && Number(tarifaGrado.cuota_colegiatura) > 0
+          ? Number(tarifaGrado.cuota_colegiatura)
+          : cuotaMensual
+
+      const cuotaInscReal = aplicarBeca(baseInscripcion, beca)
+      const cuotaColReal = aplicarBeca(baseColegiatura, beca)
+
       const pagosEst = pagos.filter((p) => p.estudiante_id === est.id)
       const rubrosAdeudados: DetalleRubroAdeudado[] = []
 
       // 1. Verificar Inscripción
       if (
         cobrarInscripcion &&
-        cuotaInscripcion > 0 &&
+        cuotaInscReal > 0 &&
         (rubroFiltro === 'todos' || rubroFiltro === 'inscripcion')
       ) {
         const pagadoInscripcion = pagosEst
           .filter((p) => normalizarTexto(p.concepto) === 'inscripcion')
           .reduce((acc, p) => acc + Number(p.monto || 0), 0)
 
-        const saldoInsc = Math.max(0, cuotaInscripcion - pagadoInscripcion)
+        const saldoInsc = Math.max(0, cuotaInscReal - pagadoInscripcion)
         if (saldoInsc > 0) {
           rubrosAdeudados.push({
             rubro:
@@ -178,9 +210,9 @@ export function ReporteMorososModal({
         }
       }
 
-      // 2. Verificar Colegiaturas desde Enero hasta el mes de corte seleccionado
+      // 2. Verificar Colegiaturas desde Enero hasta el mes de corte
       if (
-        cuotaMensual > 0 &&
+        cuotaColReal > 0 &&
         (rubroFiltro === 'todos' || rubroFiltro === 'colegiatura')
       ) {
         for (const mes of mesesEvaluados) {
@@ -192,7 +224,7 @@ export function ReporteMorososModal({
             )
             .reduce((acc, p) => acc + Number(p.monto || 0), 0)
 
-          const saldoMes = Math.max(0, cuotaMensual - pagadoMes)
+          const saldoMes = Math.max(0, cuotaColReal - pagadoMes)
           if (saldoMes > 0) {
             rubrosAdeudados.push({
               rubro:
@@ -219,6 +251,7 @@ export function ReporteMorososModal({
   }, [
     estudiantes,
     pagos,
+    mapaCuotas,
     hastaMesIdx,
     cuotaMensual,
     cuotaInscripcion,
@@ -238,6 +271,8 @@ export function ReporteMorososModal({
     month: 'long',
     year: 'numeric',
   })
+
+  const usaTarifasConfiguradas = cuotasPorGrado.length > 0
 
   return (
     <>
@@ -277,8 +312,9 @@ export function ReporteMorososModal({
                       Listado de Alumnos Morosos
                     </h2>
                     <p className="text-xs text-slate-400">
-                      Cálculo automático de saldos pendientes por rubro hasta{' '}
-                      {MESES_CICLO[hastaMesIdx]}
+                      {usaTarifasConfiguradas
+                        ? `Calculado con tarifas configuradas por grado y becas hasta ${MESES_CICLO[hastaMesIdx]}`
+                        : `Cálculo automático de saldos pendientes hasta ${MESES_CICLO[hastaMesIdx]}`}
                     </p>
                   </div>
                 </div>
@@ -305,9 +341,9 @@ export function ReporteMorososModal({
                 </div>
               </div>
 
-              {/* Contenido con scroll en pantalla / fluido al imprimir */}
+              {/* Contenido */}
               <div className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6 print:overflow-visible print:p-0">
-                {/* Panel de parámetros y filtros (oculto al imprimir) */}
+                {/* Panel de parámetros y filtros */}
                 <div className="space-y-4 rounded-3xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5 print:hidden">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                     <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-600">
@@ -346,7 +382,7 @@ export function ReporteMorososModal({
 
                     <div>
                       <label className="mb-1 block text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        Cuota Colegiatura (Q)
+                        Colegiatura Base (Q)
                       </label>
                       <input
                         type="number"
@@ -356,6 +392,7 @@ export function ReporteMorososModal({
                         onChange={(e) =>
                           setCuotaMensual(Math.max(0, Number(e.target.value)))
                         }
+                        title="Solo aplica a grados sin tarifa configurada en Cuotas"
                         className="tabular-nums w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-blue-600 focus:bg-white"
                       />
                     </div>
@@ -363,7 +400,7 @@ export function ReporteMorososModal({
                     <div>
                       <div className="mb-1 flex items-center justify-between">
                         <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                          Inscripción (Q)
+                          Inscripción Base (Q)
                         </label>
                         <label className="inline-flex cursor-pointer items-center gap-1 text-[10px] font-semibold text-blue-600">
                           <input
@@ -388,6 +425,7 @@ export function ReporteMorososModal({
                             Math.max(0, Number(e.target.value))
                           )
                         }
+                        title="Solo aplica a grados sin tarifa configurada en Cuotas"
                         className="tabular-nums w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-blue-600 focus:bg-white disabled:opacity-50"
                       />
                     </div>
@@ -448,9 +486,7 @@ export function ReporteMorososModal({
                   </div>
                 </div>
 
-                {/* ======================================================== */}
-                {/* ENCABEZADO OFICIAL SOLO PARA IMPRESIÓN                   */}
-                {/* ======================================================== */}
+                {/* Encabezado oficial para impresión */}
                 <div className="hidden print:mb-4 print:block">
                   <div className="flex items-center justify-between gap-4 border-b-2 border-slate-800 pb-3">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -474,8 +510,9 @@ export function ReporteMorososModal({
                             ? 'Todos los grados'
                             : gradoFiltro}
                         </strong>{' '}
-                        · Corte: <strong>Enero a {MESES_CICLO[hastaMesIdx]}</strong>{' '}
-                        · Emisión: {fechaImpresion}
+                        · Corte:{' '}
+                        <strong>Enero a {MESES_CICLO[hastaMesIdx]}</strong> ·
+                        Emisión: {fechaImpresion}
                       </p>
                     </div>
 
@@ -526,52 +563,66 @@ export function ReporteMorososModal({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 print:divide-slate-200">
-                          {listaMorosos.map((item, idx) => (
-                            <tr
-                              key={item.estudiante.id}
-                              className="align-top transition hover:bg-slate-50/70 print:break-inside-avoid"
-                            >
-                              <td className="tabular-nums px-4 py-3 text-xs font-semibold text-slate-500 print:px-2 print:py-1.5 print:text-slate-800">
-                                {idx + 1}
-                              </td>
-                              <td className="px-4 py-3 font-semibold text-slate-900 print:px-2 print:py-1.5 print:font-medium">
-                                {item.estudiante.apellidos},{' '}
-                                {item.estudiante.nombres}
-                                {item.estudiante.telefono_encargado && (
-                                  <span className="block text-[11px] font-normal text-slate-500 print:text-[10px]">
-                                    Tel: {item.estudiante.telefono_encargado}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-slate-700 print:px-2 print:py-1.5">
-                                {item.estudiante.grado}
-                              </td>
-                              <td className="px-4 py-3 print:px-2 print:py-1.5">
-                                <div className="flex flex-wrap gap-1.5 print:block print:space-y-0.5">
-                                  {item.rubros.map((r, i) => (
-                                    <span
-                                      key={i}
-                                      className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-800 ring-1 ring-rose-200/70 print:mr-2 print:inline print:rounded-none print:bg-transparent print:p-0 print:text-[10px] print:text-slate-800 print:ring-0"
-                                    >
-                                      <span>{r.rubro}:</span>
-                                      <strong className="tabular-nums">
-                                        {formatoQuetzales(r.monto)}
-                                      </strong>
-                                      {i < item.rubros.length - 1 && (
-                                        <span className="hidden print:inline">
-                                          {' '}
-                                          ·
-                                        </span>
-                                      )}
+                          {listaMorosos.map((item, idx) => {
+                            const beca = Number(
+                              item.estudiante.porcentaje_beca ?? 0
+                            )
+                            return (
+                              <tr
+                                key={item.estudiante.id}
+                                className="align-top transition hover:bg-slate-50/70 print:break-inside-avoid"
+                              >
+                                <td className="tabular-nums px-4 py-3 text-xs font-semibold text-slate-500 print:px-2 print:py-1.5 print:text-slate-800">
+                                  {idx + 1}
+                                </td>
+                                <td className="px-4 py-3 font-semibold text-slate-900 print:px-2 print:py-1.5 print:font-medium">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span>
+                                      {item.estudiante.apellidos},{' '}
+                                      {item.estudiante.nombres}
                                     </span>
-                                  ))}
-                                </div>
-                              </td>
-                              <td className="tabular-nums whitespace-nowrap px-4 py-3 text-right text-sm font-extrabold text-rose-700 print:px-2 print:py-1.5 print:text-[11px] print:text-slate-900">
-                                {formatoQuetzales(item.totalDeuda)}
-                              </td>
-                            </tr>
-                          ))}
+                                    {beca > 0 && (
+                                      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-700 ring-1 ring-blue-200">
+                                        Beca {beca}%
+                                      </span>
+                                    )}
+                                  </div>
+                                  {item.estudiante.telefono_encargado && (
+                                    <span className="block text-[11px] font-normal text-slate-500 print:text-[10px]">
+                                      Tel: {item.estudiante.telefono_encargado}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="whitespace-nowrap px-4 py-3 text-xs font-medium text-slate-700 print:px-2 print:py-1.5">
+                                  {item.estudiante.grado}
+                                </td>
+                                <td className="px-4 py-3 print:px-2 print:py-1.5">
+                                  <div className="flex flex-wrap gap-1.5 print:block print:space-y-0.5">
+                                    {item.rubros.map((r, i) => (
+                                      <span
+                                        key={i}
+                                        className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-800 ring-1 ring-rose-200/70 print:mr-2 print:inline print:rounded-none print:bg-transparent print:p-0 print:text-[10px] print:text-slate-800 print:ring-0"
+                                      >
+                                        <span>{r.rubro}:</span>
+                                        <strong className="tabular-nums">
+                                          {formatoQuetzales(r.monto)}
+                                        </strong>
+                                        {i < item.rubros.length - 1 && (
+                                          <span className="hidden print:inline">
+                                            {' '}
+                                            ·
+                                          </span>
+                                        )}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </td>
+                                <td className="tabular-nums whitespace-nowrap px-4 py-3 text-right text-sm font-extrabold text-rose-700 print:px-2 print:py-1.5 print:text-[11px] print:text-slate-900">
+                                  {formatoQuetzales(item.totalDeuda)}
+                                </td>
+                              </tr>
+                            )
+                          })}
                         </tbody>
                         <tfoot className="border-t-2 border-slate-300 bg-slate-50 font-bold text-slate-900 print:bg-white">
                           <tr>
